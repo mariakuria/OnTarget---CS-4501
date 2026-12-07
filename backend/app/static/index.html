@@ -200,6 +200,7 @@ button.dot:hover{border-color:var(--blue)}
 .tb .run:hover{background:#25364A}
 .tb .submit{background:var(--blue);border-color:var(--blue);color:var(--on-blue);font-weight:600}
 .tb .submit:hover{background:var(--blue-deep);color:var(--on-blue)}
+.tb button:disabled{opacity:.45;cursor:not-allowed}
 .editor{display:flex;height:360px;font-family:var(--code);font-size:13.5px;line-height:21px}
 .gut{margin:0;padding:12px 10px 12px 12px;min-width:44px;text-align:right;color:var(--ed-dim);user-select:none;overflow:hidden;border-right:1px solid var(--ed-line);font:inherit;line-height:inherit}
 .codewrap{position:relative;flex:1;min-width:0}
@@ -214,6 +215,12 @@ button.dot:hover{border-color:var(--blue)}
 .console .ok{color:var(--tk-str);font-weight:500}
 .console .accepted{font-family:var(--display);font-size:24px;font-weight:780;color:var(--tk-str);margin-bottom:6px}
 .console .dim{color:var(--ed-dim)}
+.console .bad{color:var(--red);font-weight:500}
+.console .accepted.fail{color:var(--red)}
+.console .case{display:flex;flex-direction:column;gap:2px;padding:8px 0;border-top:1px solid var(--ed-line)}
+.console .case:first-child{border-top:0;padding-top:0}
+.console .case pre{margin:0;white-space:pre-wrap;word-break:break-word;font:inherit}
+.console .errbox{margin:0;white-space:pre-wrap;word-break:break-word;font-family:var(--code);font-size:13px;color:var(--red)}
 
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:12px 18px;border-radius:12px;font-size:15px;font-weight:500;z-index:20;max-width:min(92vw,520px)}
 
@@ -794,7 +801,38 @@ function renderWork() {
     syncScroll();
   };
   const syncScroll = () => { $('#hl').scrollTop = ta.scrollTop; $('#hl').scrollLeft = ta.scrollLeft; $('#gut').scrollTop = ta.scrollTop };
-  const consoleIdle = () => { $('#console').innerHTML = `<div class="h"><span>Console</span><span>Demo mode: your code is not executed, results are simulated</span></div><div class="dim">Run your code to check the sample cases.</div>` };
+  const RUNNABLE = ['Python', 'JavaScript'];
+  const consoleIdle = () => {
+    const can = RUNNABLE.includes(state.lang);
+    $('#run').disabled = $('#submit').disabled = !can;
+    $('#console').innerHTML = can
+      ? `<div class="h"><span>Console</span><span>${esc(state.lang)}</span></div><div class="dim">Run checks your code against the sample cases. Submit checks every test case, including hidden ones.</div>`
+      : `<div class="h"><span>Console</span><span>${esc(state.lang)}</span></div><div class="dim">Running ${esc(state.lang)} isn't supported yet. Switch to Python or JavaScript to check your code.</div>`;
+  };
+  const caseHTML = (c, i, label) => `<div class="case">
+      <div>${c.passed ? `<span class="ok">${label ?? `Case ${i + 1}`} passed</span>` : `<span class="bad">${label ?? `Case ${i + 1}`} failed</span>`}</div>
+      <pre><span class="dim">Input</span>    ${esc(c.input)}</pre>
+      <pre><span class="dim">Expected</span> ${esc(c.expected)}</pre>
+      ${c.error ? `<pre class="errbox">${esc(c.error)}</pre>` : `<pre><span class="dim">Output</span>   ${esc(c.actual ?? '')}</pre>`}
+      ${c.stdout ? `<pre><span class="dim">Stdout</span>   ${esc(c.stdout)}</pre>` : ''}
+    </div>`;
+  const judgeCode = async (kind, busyLabel) => {
+    $('#run').disabled = $('#submit').disabled = true;
+    $('#console').innerHTML = `<div class="h"><span>Console</span><span>${busyLabel}</span></div><div class="dim">${busyLabel}…</div>`;
+    try {
+      return await api(`/problems/${encodeURIComponent(p.id)}/${kind}`, { method: 'POST', body: JSON.stringify({ language: state.lang, code: ta.value }) });
+    } catch (e) {
+      $('#console').innerHTML = `<div class="h"><span>Console</span><span>Error</span></div><pre class="errbox">${esc(judgeError(e))}</pre>`;
+      return null;
+    } finally { $('#run').disabled = $('#submit').disabled = !RUNNABLE.includes(state.lang) }
+  };
+  const judgeError = e => {
+    if (e.status === 0) return friendly(e);
+    if ((e.status === 501 || e.status === 503) && typeof e.detail === 'string') return e.detail;
+    if (e.status === 422) return 'Your code is too long to run (50,000 characters at most).';
+    return 'The code runner hit a problem. Try again in a moment.';
+  };
+  const compileErrorHTML = r => `<div class="h"><span>Result</span><span>${esc(state.lang)}</span></div><div class="accepted fail">${esc(r.verdict)}</div><pre class="errbox">${esc(r.error)}</pre>`;
   setCode(state.codes[key()] ?? p.starter_code[state.lang]);
   consoleIdle();
   ta.addEventListener('input', paint);
@@ -814,15 +852,26 @@ function renderWork() {
   $('#sample').addEventListener('click', () => { state.lang = 'Python'; $('#lang').value = 'Python'; setCode(SOLUTIONS[p.id]); consoleIdle() });
   $('#back').addEventListener('click', () => renderPlan(false));
   $('#run').addEventListener('click', async () => {
-    $('#console').innerHTML = `<div class="h"><span>Console</span><span>Running</span></div>`;
-    await sleep(650);
-    $('#console').innerHTML = `<div class="h"><span>Console</span><span>Simulated: ${p.examples.length} of ${p.examples.length} sample cases passed</span></div><div class="rows">${p.examples.map((e, i) => `<div><span class="ok">Case ${i + 1} passed</span> <span class="dim">expected ${esc(e.output)}</span></div>`).join('')}</div>`;
+    const r = await judgeCode('run', 'Running');
+    if (!r) return;
+    if (r.verdict === 'Compile Error') { $('#console').innerHTML = compileErrorHTML(r); return }
+    $('#console').innerHTML = `<div class="h"><span>Console</span><span>${r.passed} of ${r.total} sample cases passed</span></div>`
+      + (r.error ? `<pre class="errbox">${esc(r.error)}</pre>` : '')
+      + `<div class="rows">${r.cases.map((c, i) => caseHTML(c, i)).join('')}</div>`;
   });
   $('#submit').addEventListener('click', async () => {
-    $('#console').innerHTML = `<div class="h"><span>Console</span><span>Submitting</span></div>`;
-    await sleep(900);
-    $('#console').innerHTML = `<div class="h"><span>Result</span><span>Simulated</span></div><div class="accepted">Accepted</div><div class="rows"><div><span class="dim">Test cases</span> 58 of 58 passed</div></div><div style="margin-top:14px"><button class="btn small" type="button" id="done" style="background:transparent;color:var(--ed-ink);border-color:var(--ed-line)">Back to plan</button></div>`;
+    const r = await judgeCode('submit', 'Submitting');
+    if (!r) return;
+    if (r.verdict === 'Compile Error') { $('#console').innerHTML = compileErrorHTML(r); return }
+    const ok = r.verdict === 'Accepted';
+    $('#console').innerHTML = `<div class="h"><span>Result</span><span>${esc(state.lang)}</span></div><div class="accepted${ok ? '' : ' fail'}">${esc(r.verdict)}</div>`
+      + `<div class="rows"><div><span class="dim">Test cases</span> ${r.passed} of ${r.total} passed</div>`
+      + (r.error ? `<pre class="errbox">${esc(r.error)}</pre>` : '')
+      + r.cases.map(c => caseHTML(c, 0, 'First failing case')).join('') + `</div>`
+      + (ok ? `<div style="margin-top:14px"><button class="btn small" type="button" id="done" style="background:transparent;color:var(--ed-ink);border-color:var(--ed-line)">Back to plan</button></div>` : '');
+    if (!ok) return;
     $('#done').addEventListener('click', () => $('#back').click());
+    // Only a real Accepted counts as finishing the task.
     const task = state.plan.days.flatMap(d => d.tasks).find(t => t.id === state.work.taskId);
     if (task && !task.done) { task.done = true; try { state.plan = await api(`/plans/${state.plan.id}/tasks/${task.id}`, { method: 'PATCH', body: JSON.stringify({ done: true }) }) } catch (e) { task.done = false; toast(friendly(e)) } }
   });

@@ -4,7 +4,8 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 
-from app import planner
+from app import judge, planner
+from app.judge import CodeRequest, JudgeResult
 from app.models import DayUpdate, Plan, PlanRequest, TaskUpdate
 from app.problems import PROBLEMS, Problem, ProblemSummary
 from app.store import InMemoryStore
@@ -67,6 +68,26 @@ def create_app(llm=None, store=None, today_fn=dt.date.today) -> FastAPI:
         if problem is None:
             raise HTTPException(status_code=404, detail="Problem not found")
         return problem
+
+    @app.post("/problems/{problem_id}/run", response_model=JudgeResult)
+    def run_code(problem_id: str, body: CodeRequest):
+        """Run the code against the sample cases shown on the problem page."""
+        return _judge(problem_id, body, submit=False)
+
+    @app.post("/problems/{problem_id}/submit", response_model=JudgeResult)
+    def submit_code(problem_id: str, body: CodeRequest):
+        """Run the code against every test case, including hidden ones."""
+        return _judge(problem_id, body, submit=True)
+
+    def _judge(problem_id: str, body: CodeRequest, submit: bool) -> JudgeResult:
+        if problem_id not in PROBLEMS:
+            raise HTTPException(status_code=404, detail="Problem not found")
+        try:
+            return judge.judge(problem_id, body, submit=submit)
+        except judge.JudgeUnavailable as e:
+            raise HTTPException(status_code=501, detail=str(e))
+        except judge.JudgeBusy as e:
+            raise HTTPException(status_code=503, detail=str(e))
 
     # The web page. Mounted last so the API routes above always win.
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="ui")

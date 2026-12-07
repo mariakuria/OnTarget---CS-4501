@@ -17,6 +17,7 @@ uvicorn app.server:build_app --factory   # then open http://127.0.0.1:8000/docs
 | `PATCH /plans/{id}/tasks/{task_id}` `{done}` | Check a task off |
 | `PATCH /plans/{id}/days/{n}` `{skipped}` | Skip or unskip a day |
 | `GET /problems`, `GET /problems/{id}` | Problem catalog with starter code |
+| `POST /problems/{id}/run`, `POST /problems/{id}/submit` | Run `{language, code}` (Python or JavaScript) against the sample cases or all test cases; returns a verdict and per-case results |
 
 Settings: `ONTARGET_DB` (default `ontarget.db`), plus one LLM option:
 

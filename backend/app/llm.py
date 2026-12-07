@@ -51,7 +51,13 @@ class OpenAICompatibleLLM:
             json={"model": self._model, "max_tokens": MAX_TOKENS,
                   "messages": [{"role": "user", "content": prompt}]},
         )
-        response.raise_for_status()
+        if response.is_error:
+            import httpx
+
+            # Include the provider's message: a bare "400 Bad Request" doesn't say what was wrong.
+            raise httpx.HTTPStatusError(
+                f"LLM provider returned {response.status_code}: {response.text[:500]}",
+                request=response.request, response=response)
         try:
             return response.json()["choices"][0]["message"].get("content") or ""
         except (KeyError, IndexError, TypeError, AttributeError) as exc:
